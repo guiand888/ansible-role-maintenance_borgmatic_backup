@@ -1,0 +1,9 @@
+---
+- name: Test maintenance_borgmatic_backup - disabled (default posture, no Docker daemon needed)
+  hosts: localhost
+  connection: local
+  become: false
+  vars:
+    maintenance_borgmatic_backup_enable: false
+  roles:
+    - guiand888.maintenance_borgmatic_backup

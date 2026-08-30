@@ -1,0 +1,41 @@
+---
+galaxy_info:
+  role_name: maintenance_borgmatic_backup
+  namespace: guiand888
+  author: Guillaume Andre
+  description: >-
+    Triggers a borgmatic backup inside every discovered (or explicitly
+    named) borgmatic container on a host, as its own gate-quality phase
+    separate from any change/update role, and fails the run loudly when
+    borgmatic itself fails.
+  company: Forward Systems
+  issue_tracker_url: https://github.com/guiand888/ansible-role-maintenance_borgmatic_backup/issues
+  license: AGPL-3.0-only
+  min_ansible_version: "2.12"
+
+  platforms:
+    - name: EL
+      versions:
+        - "8"
+        - "9"
+    - name: Fedora
+      versions:
+        - all
+    - name: Debian
+      versions:
+        - bullseye
+        - bookworm
+    - name: Ubuntu
+      versions:
+        - focal
+        - jammy
+        - noble
+
+  galaxy_tags:
+    - borgmatic
+    - borg
+    - backup
+    - docker
+    - sysadmin
+
+dependencies: []

@@ -1,0 +1,90 @@
+---
+# tasks file for backup
+
+# The final container list: an explicit override always wins; otherwise
+# fall back to whatever tasks/discover.ansible.yml resolved (that file is
+# only included by tasks/main.yml when maintenance_borgmatic_backup_containers
+# is empty, so the "default([])" below only ever bites if discovery itself
+# was skipped/excused entirely - see discover.ansible.yml's ignore_errors).
+- name: Resolve the final container list for this run
+  ansible.builtin.set_fact:
+    maintenance_borgmatic_backup_final_containers: >-
+      {{
+        maintenance_borgmatic_backup_containers
+        if maintenance_borgmatic_backup_containers | length > 0
+        else maintenance_borgmatic_backup_resolved_containers | default([])
+      }}
+
+# THE FIX THIS ROLE EXISTS FOR.
+#
+# community.docker.docker_container_exec (verified against its own module
+# source, community.docker 5.2.1) always calls
+# exit_json(changed=true, stdout=..., stderr=..., rc=<exit code>) on a real
+# run and NEVER calls fail_json for a non-zero exit code - the module's job
+# is only to report what happened, not to decide what counts as failure.
+# Left unchecked (as both ansible-gafr playbooks this role replaces do
+# today), a failed "borgmatic create" is indistinguishable from a
+# successful one. The explicit assert two tasks below is what closes that
+# gap - it is not optional, only maintenance_borgmatic_backup_allowed_rcs
+# (the allow-list it checks against) is.
+#
+# check-mode note: this module's own DOCUMENTATION declares
+# `attributes.check_mode.support: none`, and its main() constructs its
+# AnsibleModule wrapper without supports_check_mode=True (both confirmed
+# directly in the installed module source). Ansible's own AnsibleModule
+# init contains: "if self.check_mode and not self.supports_check_mode:
+# self.exit_json(skipped=True, ...)" - which runs before the module talks
+# to Docker at all. So under --check, this task never actually execs into
+# the container; it is skipped outright, with no rc in the result. That is
+# a real, verified property of this module, not a design choice made here
+# - the per-item assert below is written to tolerate it (skipped items
+# carry no rc) without ever excusing a real, non-zero rc, in check mode or
+# otherwise.
+- name: Run the backup command in each resolved container
+  community.docker.docker_container_exec:
+    container: "{{ item }}"
+    command: "{{ maintenance_borgmatic_backup_command }}"
+  register: maintenance_borgmatic_backup_exec_result
+  loop: "{{ maintenance_borgmatic_backup_final_containers }}"
+  loop_control:
+    label: "{{ item }}"
+
+# `when: item.rc is defined` is the deliberate, narrow gate: a container
+# that really ran (any mode) always has an integer rc (0 included), and
+# this assert always evaluates for it - a non-zero rc is never muted by
+# check mode. A container skipped by the module itself under --check (see
+# comment above) has no rc at all, and only that case is skipped here.
+- name: Assert every executed container's backup command succeeded
+  ansible.builtin.assert:
+    that:
+      - item.rc in maintenance_borgmatic_backup_allowed_rcs
+    fail_msg: >-
+      borgmatic backup failed in container {{ item.item }} on
+      {{ inventory_hostname }}: rc={{ item.rc }},
+      allowed={{ maintenance_borgmatic_backup_allowed_rcs }},
+      stderr={{ item.stderr | default('(no stderr captured)') }}
+    success_msg: "Container {{ item.item }}: rc={{ item.rc }} (allowed)"
+  loop: "{{ maintenance_borgmatic_backup_exec_result.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc is defined
+
+# Per-container record for a calling playbook to assert a fleet-wide gate
+# on (e.g. "every host's every container backed up cleanly this run").
+# rc: -1 is the sentinel for "not actually executed" (module-level skip
+# under --check, see above) - never a real Docker/borgmatic exit code, so
+# it can't collide with a real allowed/disallowed rc.
+- name: Record the per-container backup result for the caller to aggregate
+  ansible.builtin.set_fact:
+    maintenance_borgmatic_backup_result: >-
+      {{
+        (maintenance_borgmatic_backup_result | default([])) +
+        [{
+          'container': item.item,
+          'rc': item.rc | default(-1),
+          'stdout_tail': (item.stdout | default(''))[-400:]
+        }]
+      }}
+  loop: "{{ maintenance_borgmatic_backup_exec_result.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"

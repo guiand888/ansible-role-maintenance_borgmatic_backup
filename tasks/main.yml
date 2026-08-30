@@ -1,0 +1,16 @@
+---
+# tasks file for maintenance_borgmatic_backup
+
+- name: Assert role knobs are sane
+  ansible.builtin.include_tasks: assert.ansible.yml
+  when: maintenance_borgmatic_backup_enable | bool
+
+- name: Discover borgmatic containers when none were pinned explicitly
+  ansible.builtin.include_tasks: discover.ansible.yml
+  when:
+    - maintenance_borgmatic_backup_enable | bool
+    - maintenance_borgmatic_backup_containers | length == 0
+
+- name: Run the backup command in every resolved container
+  ansible.builtin.include_tasks: backup.ansible.yml
+  when: maintenance_borgmatic_backup_enable | bool

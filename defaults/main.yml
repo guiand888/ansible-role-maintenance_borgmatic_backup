@@ -1,0 +1,83 @@
+---
+# defaults file for maintenance_borgmatic_backup
+
+# Master switch. When false, this role does nothing at all — including the
+# knob-shape assert (see tasks/main.yml and tasks/assert.ansible.yml). That
+# gating exists specifically so tests/test.yml can exercise the
+# dispatcher/lint gates with maintenance_borgmatic_backup_enable: false and
+# no Docker daemon at all.
+maintenance_borgmatic_backup_enable: true
+
+# Explicit list of container names to run the backup command in. Leave
+# empty (the default) to auto-discover instead, via
+# community.docker.docker_host_info filtered on
+# maintenance_borgmatic_backup_discover_name_contains. When non-empty, this
+# list is used as-is — fully deterministic, no discovery at all.
+#
+# Auto-discover is the default, not explicit-list-only, on purpose: the
+# consuming repo (ansible-gafr) already has a borgmatic container on
+# gafr-bigdocker2 that nothing currently triggers, because the existing
+# playbooks hardcode a container name/list per host and that host was never
+# added to either list. An explicit-list-only design is exactly how that
+# container got missed — discovery means a new borgmatic container starts
+# getting backed up the moment it exists, with this variable staying
+# available as an override for a host that genuinely needs to pin an exact
+# set (or exclude one).
+maintenance_borgmatic_backup_containers: []
+
+# Substring docker_host_info's containers_filters.name matches against,
+# when maintenance_borgmatic_backup_containers is empty. Docker's own name
+# filter (confirmed against community.docker's docker_host_info module
+# source, which passes containers_filters straight through to the Docker
+# Engine API's /containers/json?filters=... as documented at
+# https://docs.docker.com/reference/cli/docker/container/ls/#name) is a
+# substring match, not exact — "borgmatic" matches "nextcloud-borgmatic-1",
+# "borgmatic-borgmatic-1", "mailcowdockerized-borgmatic-mailcow-1", every
+# real container name found in the source playbooks this role replaces.
+maintenance_borgmatic_backup_discover_name_contains: "borgmatic"
+
+# The command run inside each container. Overridable so a test/verification
+# run can point this at something that deliberately fails, without editing
+# any real container's borgmatic config to break it on purpose.
+maintenance_borgmatic_backup_command: "borgmatic create"
+
+# Exit codes from maintenance_borgmatic_backup_command treated as success.
+#
+# community.docker.docker_container_exec (verified against its module
+# source, community.docker 5.2.1 as installed here) always calls
+# exit_json(changed=true, rc=<exit code>, ...) on a real run and NEVER calls
+# fail_json for a non-zero exit code — it does not even declare check-mode
+# support (attributes.check_mode.support: none in the module's own
+# DOCUMENTATION), so under --check it never runs the command at all (see
+# tasks/backup.ansible.yml and the README "Compatibility" section for what
+# that implies). Left unchecked, that is exactly the bug this role exists
+# to fix: every existing "borgmatic create" task in ansible-gafr's
+# monthly_mailgafr.yml and monthly_cloudovh1.yml reports success even when
+# borgmatic itself failed. This role always asserts rc is in this list (see
+# tasks/backup.ansible.yml) — there is no way to opt out of the check, only
+# to widen what counts as passing it.
+#
+# We looked for a documented "exit code 1 means only a warning" convention
+# before writing this and did not find one to rely on. borgmatic's own
+# command-line reference (https://torsion.org/borgmatic/docs/reference/command-line/)
+# states, of the underlying Borg exit codes: "By default, Borg error exit
+# codes (2 to 99) are treated as errors and most warning exit codes (1 and
+# 100+) are treated as errors as well" — i.e. borgmatic itself treats
+# almost all of Borg's warnings as failures, not as a benign "1". And
+# borgmatic's own process exit code, per its source
+# (borgmatic/commands/borgmatic.py, display_summary() ->
+# exit_with_help_link() -> sys.exit(1)), is 1 whenever any collected log
+# reached CRITICAL severity during the run (config, hook, or action
+# errors) — there is no separate, documented "soft warning" exit code
+# distinct from that. So: don't assume rc=1 is safe to ignore. The default
+# below is deliberately strict. Widen it explicitly, per host, only once a
+# specific non-zero code is confirmed benign for that host's exact
+# borgmatic version and config — never globally.
+maintenance_borgmatic_backup_allowed_rcs:
+  - 0
+
+# If auto-discovery resolves zero containers, fail loudly rather than
+# silently completing having backed up nothing. On a host that legitimately
+# never runs borgmatic, set this false explicitly — that is a deliberate,
+# visible decision instead of a silent default.
+maintenance_borgmatic_backup_fail_on_empty_discovery: true

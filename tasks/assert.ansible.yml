@@ -1,0 +1,44 @@
+---
+# tasks file for assert
+
+# Gated behind maintenance_borgmatic_backup_enable in tasks/main.yml,
+# alongside every other include here - required so tests/test.yml can
+# invoke the role with maintenance_borgmatic_backup_enable: false and no
+# Docker daemon at all without this file failing the run.
+#
+# Unlike maintenance_oci_backup, nothing here lacks a safe default - there
+# is no OCID-shaped required variable to demand. What actually breaks this
+# role silently is a caller passing the wrong *type* for a knob (a string
+# instead of a list, an empty command), so that's what gets asserted.
+
+- name: Assert maintenance_borgmatic_backup_command is set
+  ansible.builtin.assert:
+    that:
+      - maintenance_borgmatic_backup_command | length > 0
+    fail_msg: >-
+      maintenance_borgmatic_backup_command is empty - set it to the command
+      to run inside each borgmatic container (default "borgmatic create").
+    success_msg: "maintenance_borgmatic_backup_command is set."
+
+- name: Assert maintenance_borgmatic_backup_allowed_rcs is a non-empty list
+  ansible.builtin.assert:
+    that:
+      - maintenance_borgmatic_backup_allowed_rcs is iterable
+      - maintenance_borgmatic_backup_allowed_rcs is not string
+      - maintenance_borgmatic_backup_allowed_rcs | length > 0
+    fail_msg: >-
+      maintenance_borgmatic_backup_allowed_rcs must be a non-empty list of
+      integer exit codes (default [0]). An empty list would make every
+      backup fail the rc check unconditionally.
+    success_msg: "maintenance_borgmatic_backup_allowed_rcs is a non-empty list."
+
+- name: Assert maintenance_borgmatic_backup_containers is a list
+  ansible.builtin.assert:
+    that:
+      - maintenance_borgmatic_backup_containers is iterable
+      - maintenance_borgmatic_backup_containers is not string
+    fail_msg: >-
+      maintenance_borgmatic_backup_containers must be a list of container
+      name strings (default []), not a bare string. Leave it empty to
+      auto-discover instead.
+    success_msg: "maintenance_borgmatic_backup_containers is a list."

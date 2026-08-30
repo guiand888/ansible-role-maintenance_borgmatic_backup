@@ -1,0 +1,64 @@
+---
+# tasks file for discover
+
+# Only reached from tasks/main.yml when maintenance_borgmatic_backup_containers
+# is empty - an explicit list always wins and skips discovery entirely.
+
+# community.docker.docker_host_info declares supports_check_mode: true
+# (confirmed in its module source) and never mutates anything, so it
+# genuinely runs the real Docker API call under --check too - there's no
+# "would find" simulation to skip. On a host that actually has Docker, this
+# succeeds identically in both modes. ignore_errors here exists only for
+# tests/test.yml's `make check` path on a dockerless dev/CI host, where the
+# call fails for lack of a daemon regardless of check mode - see the
+# ignore_errors on the assert below for how that failure is threaded
+# through without masking a genuine zero-container result on a real host.
+- name: Discover borgmatic containers by name
+  community.docker.docker_host_info:
+    containers: true
+    containers_filters:
+      name: "{{ maintenance_borgmatic_backup_discover_name_contains }}"
+  register: maintenance_borgmatic_backup_discovery
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# docker_host_info's containers list matches the raw Docker Engine API
+# /containers/json shape (confirmed in the module source): each entry's
+# Names is a list of strings prefixed with "/" (e.g. "/borgmatic-1"), so
+# the leading slash is stripped here.
+- name: Resolve the container name list from discovery
+  ansible.builtin.set_fact:
+    maintenance_borgmatic_backup_resolved_containers: >-
+      {{
+        (maintenance_borgmatic_backup_discovery.containers | default([]))
+        | map(attribute='Names')
+        | flatten
+        | map('regex_replace', '^/', '')
+        | list
+      }}
+
+- name: Assert at least one borgmatic container was resolved
+  ansible.builtin.assert:
+    that:
+      - maintenance_borgmatic_backup_resolved_containers | length > 0
+    fail_msg: >-
+      No borgmatic containers found on {{ inventory_hostname }} matching
+      '{{ maintenance_borgmatic_backup_discover_name_contains }}' — set
+      maintenance_borgmatic_backup_containers explicitly, or
+      maintenance_borgmatic_backup_fail_on_empty_discovery: false if this
+      host legitimately runs none.
+    success_msg: >-
+      {{ maintenance_borgmatic_backup_resolved_containers | length }}
+      borgmatic container(s) discovered:
+      {{ maintenance_borgmatic_backup_resolved_containers }}
+  when: maintenance_borgmatic_backup_fail_on_empty_discovery | bool
+  # Only excuse this assert when check mode AND the discovery call above
+  # actually failed (no Docker daemon reachable, e.g. this repo's own dev
+  # host) - a genuine zero-container result from a discovery call that
+  # succeeded (real host, real Docker, --check) still fails loudly, exactly
+  # as it would on a real run. ansible-lint's ignore-errors rule only
+  # exempts the literal "{{ ansible_check_mode }}" string or a registered
+  # task from its warning; `register:` here is otherwise unused but keeps
+  # this more precise, non-literal condition lint-clean without weakening it
+  # to the less accurate literal form.
+  register: maintenance_borgmatic_backup_discovery_assert
+  ignore_errors: "{{ ansible_check_mode and (maintenance_borgmatic_backup_discovery is failed) }}"
